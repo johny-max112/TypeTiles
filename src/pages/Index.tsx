@@ -246,6 +246,16 @@ export default function Dashboard() {
             ))}
             </div>
           </div>
+          <div className="shrink-0 pt-2 text-center">
+            <a
+              href="https://buymeacoffee.com/liscano_01"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-300 transition hover:border-amber-300/30 hover:bg-amber-400/10 hover:text-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
+            >
+              Buy me a coffee
+            </a>
+          </div>
         </div>
       </div>
 
