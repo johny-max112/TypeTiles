@@ -1,5 +1,5 @@
 import { Router, Request, Response } from "express";
-import { getDatabase } from "../db.js";
+import { getDatabase, getDatabaseProvider } from "../db.js";
 import { verifyPassword, generateToken, normalizeRole, hashPassword } from "../auth.js";
 import { authMiddleware } from "../middleware.js";
 import { createPasswordResetRouter } from "./passwordReset.js";
@@ -67,9 +67,10 @@ router.post("/login", async (req: Request<{}, {}, LoginBody>, res: Response) => 
     attempt = limiter.reserve(req.ip || req.socket.remoteAddress || "unknown", username);
     if (attempt.retryAfter) return rejectThrottled(res, attempt.retryAfter);
     const db = getDatabase();
+    const accountTypeFilter = getDatabaseProvider() === "sqlite" ? " AND account_type = 'online'" : "";
 
     const user = await db.get(
-      `SELECT id, username, email, password_hash, display_name, avatar, background, tier, role, is_banned, session_version, email_verified FROM users WHERE username = ?`,
+      `SELECT id, username, email, password_hash, display_name, avatar, background, tier, role, is_banned, session_version, email_verified FROM users WHERE username = ?${accountTypeFilter}`,
       [username]
     );
 

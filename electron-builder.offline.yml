@@ -1,0 +1,32 @@
+appId: com.typetiles.desktop
+productName: Type Tiles
+directories:
+  output: release
+files:
+  - electron/main.cjs
+  - electron/preload.cjs
+  - electron/lanClientProxy.cjs
+  - electron/lanDiscovery.cjs
+  - package.json
+extraResources:
+  - from: dist
+    to: renderer
+  - from: build/desktop-lan/server
+    to: server
+  - from: build/desktop-lan/node.exe
+    to: node.exe
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build-resources/type-tiles.ico
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Type Tiles
+  deleteAppDataOnUninstall: false
+artifactName: Type Tiles Setup ${version}.${ext}

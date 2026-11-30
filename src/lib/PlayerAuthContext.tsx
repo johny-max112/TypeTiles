@@ -17,10 +17,10 @@ import {
 
 type RegisterInput = {
   username: string;
-  email: string;
   password: string;
   displayName: string;
-  role: RegistrationRole;
+  email?: string;
+  role?: RegistrationRole;
 };
 
 type PlayerAuthContextValue = {
@@ -83,9 +83,11 @@ export function PlayerAuthProvider({ children }: { children: ReactNode }) {
       },
       register: async (input) => {
         const response = await registerPlayer(input);
-        if (response.verificationRequired !== true) throw new Error("Unable to complete registration");
-        setVerificationEmail(input.email.trim().toLowerCase());
-        setVerificationResendAt(Date.now() + 60_000);
+        if (response.verificationRequired) {
+          if (!input.email) throw new Error("Online registration did not include an email address.");
+          setVerificationEmail(input.email.trim().toLowerCase());
+          setVerificationResendAt(Date.now() + 60_000);
+        }
         return response;
       },
       updateOnboardingStatus: async (status) => {

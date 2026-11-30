@@ -5,7 +5,7 @@ import type { Driver } from "driver.js";
 import { useLocation, useNavigate } from "react-router-dom";
 import { usePlayerAuth } from "../lib/PlayerAuthContext";
 import type { OnboardingStatus } from "../lib/playerApi";
-import { onboardingTours, type TutorialRole } from "../lib/onboardingTours";
+import { getOnboardingTour, type TutorialRole } from "../lib/onboardingTours";
 import "driver.js/dist/driver.css";
 
 type TourState = { role: TutorialRole; index: number } | null;
@@ -116,19 +116,19 @@ export function OnboardingHost({ children }: { children: ReactNode }) {
     autoAttemptedFor.current = user.id;
     if (user.onboardingStatus !== "eligible") return;
 
-    const steps = onboardingTours[user.role];
+    const steps = getOnboardingTour(user.role, user.accountType);
     const saved = readStoredState(user.id);
     if (saved?.status === "completed" || saved?.status === "skipped") return;
     const resumeAt = saved?.step ?? 0;
     setTour({ role: user.role, index: Math.min(resumeAt, steps.length - 1) });
-  }, [user?.id, user?.role, user?.onboardingStatus]);
+  }, [user?.id, user?.role, user?.accountType, user?.onboardingStatus]);
 
   useEffect(() => {
     if (!tour || !currentUserId) {
       destroyDriver();
       return;
     }
-    const steps = onboardingTours[tour.role];
+    const steps = getOnboardingTour(tour.role, user?.accountType);
     const step = steps[tour.index];
     if (!step) {
       void finishTour("completed");

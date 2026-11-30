@@ -1,7 +1,9 @@
 import axios, { AxiosInstance } from "axios";
 
 // Vite proxies /api to VITE_API_URL during local development (cookies stay same-origin).
-const API_URL = import.meta.env.DEV ? "/api" : import.meta.env.VITE_API_URL || "http://localhost:3001/api";
+const API_URL = import.meta.env.DEV || import.meta.env.VITE_APP_MODE === "lan-host"
+  ? "/api"
+  : import.meta.env.VITE_API_URL || "http://localhost:3001/api";
 
 class APIClient {
   private client: AxiosInstance;
@@ -13,6 +15,7 @@ class APIClient {
       headers: {
         "Content-Type": "application/json",
         "X-TypeTiles-Request": "1",
+        "X-TypeTiles-App-Mode": import.meta.env.VITE_APP_MODE === "lan-host" ? "lan-host" : "online",
       },
     });
     this.client.interceptors.response.use(response => response, error => {
@@ -36,6 +39,31 @@ class APIClient {
 
   async getCurrentUser() {
     return this.client.get("/auth/me");
+  }
+
+  async getLanBootstrapStatus() {
+    return this.client.get("/auth/bootstrap-status");
+  }
+
+  async getDesktopHostConfig() {
+    return axios.get("/desktop/config", { withCredentials: true });
+  }
+
+  async discoverDesktopHosts() {
+    return axios.get<{ hosts: { ip: string; port: number }[]; error?: string }>("/desktop/discover", {
+      withCredentials: true,
+    });
+  }
+
+  async connectToDesktopHost(ip: string, port: number) {
+    return axios.post("/desktop/connect", { ip, port }, {
+      withCredentials: true,
+      headers: { "X-TypeTiles-Request": "1" },
+    });
+  }
+
+  async bootstrapLanAdministrator(username: string, password: string, confirmPassword: string) {
+    return this.client.post("/auth/bootstrap-admin", { username, password, confirmPassword });
   }
 
   // Leaderboard

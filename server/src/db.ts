@@ -5,6 +5,7 @@ import { fileURLToPath } from "url";
 import fs from "fs";
 import type { ApplicationDatabase, DatabasePool } from "./databaseTypes.js";
 import { createPostgresPool, PostgresDatabase, postgresTransaction } from "./postgresDatabase.js";
+import { getApplicationMode, validateApplicationMode } from "./appMode.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -12,10 +13,12 @@ let db: ApplicationDatabase | null = null;
 let postgresPool: DatabasePool | null = null;
 
 export async function initializeDatabase(options: { postgresPool?: DatabasePool } = {}): Promise<ApplicationDatabase> {
+  const mode = validateApplicationMode();
   if (db) return db;
 
   const provider = options.postgresPool ? "postgres" : (process.env.DATABASE_PROVIDER || "sqlite").trim().toLowerCase();
   if (provider !== "sqlite" && provider !== "postgres") throw new Error("DATABASE_PROVIDER must be sqlite or postgres.");
+  if (mode === "offline-solo" && provider !== "sqlite") throw new Error("Offline Solo requires SQLite; PostgreSQL is not available in this mode.");
   if (provider === "postgres") {
     const pool = options.postgresPool || createPostgresPool();
     try {
@@ -33,6 +36,7 @@ export async function initializeDatabase(options: { postgresPool?: DatabasePool 
       const onboarding = await database.get("SELECT version FROM public.typetiles_schema_migrations WHERE version = ?", "20261124000100");
       if (!onboarding) throw new Error("Apply the Type Tiles first-time onboarding migration before starting the backend.");
       postgresPool = pool;
+      activeProvider = "postgres";
       db = database;
       return database;
     } catch (error) { await pool.end(); throw error; }
@@ -51,29 +55,40 @@ export async function initializeDatabase(options: { postgresPool?: DatabasePool 
     driver: sqlite3.Database,
   });
 
-  await database.exec("PRAGMA foreign_keys = ON");
-  await database.exec("PRAGMA busy_timeout = 5000");
-  await database.exec("PRAGMA journal_mode = WAL");
+  try {
+    await database.exec("PRAGMA foreign_keys = ON");
+    await database.exec("PRAGMA busy_timeout = 5000");
+    await assertDatabaseScopeBeforeMigrations(database, mode);
+    await database.exec("PRAGMA journal_mode = WAL");
 
-  // Create tables
-  await createTables(database);
+    await createTables(database);
+    await ensureDatabaseScope(database, mode);
 
-  db = database;
-  return db;
+    db = database;
+    activeProvider = "sqlite";
+    return db;
+  } catch (error) {
+    await database.close();
+    throw error;
+  }
 }
 
+let activeProvider: "sqlite" | "postgres" | null = null;
+
 async function createTables(db: Database) {
+  const onlineMode = getApplicationMode() === "online";
   // Users table
   await db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT UNIQUE NOT NULL,
-      email TEXT UNIQUE NOT NULL,
+      email TEXT UNIQUE,
       password_hash TEXT NOT NULL,
       display_name TEXT NOT NULL,
       avatar TEXT,
       tier TEXT DEFAULT 'Volt',
       role TEXT DEFAULT 'player',
+      account_type TEXT NOT NULL DEFAULT 'online' CHECK (account_type IN ('online', 'offline', 'lan')),
       is_banned INTEGER DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -97,30 +112,33 @@ async function createTables(db: Database) {
       await db.exec("ALTER TABLE users ADD COLUMN email_verified_at INTEGER");
     }
     if (firstMigration) await db.exec("UPDATE users SET email_verified = 1, email_verified_at = NULL");
-    await db.exec(`
-      CREATE TABLE IF NOT EXISTS email_verification_codes (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        code_hash TEXT NOT NULL,
-        expires_at INTEGER NOT NULL,
-        attempts INTEGER NOT NULL DEFAULT 0,
-        consumed_at INTEGER,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS email_verification_user_created ON email_verification_codes(user_id, created_at);
-      CREATE TABLE IF NOT EXISTS email_verification_rate_limits (
-        key TEXT PRIMARY KEY,
-        window_start INTEGER NOT NULL,
-        count INTEGER NOT NULL,
-        last_request INTEGER NOT NULL
-      );
-    `);
+    if (onlineMode) {
+      await db.exec(`
+        CREATE TABLE IF NOT EXISTS email_verification_codes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          code_hash TEXT NOT NULL,
+          expires_at INTEGER NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          consumed_at INTEGER,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS email_verification_user_created ON email_verification_codes(user_id, created_at);
+        CREATE TABLE IF NOT EXISTS email_verification_rate_limits (
+          key TEXT PRIMARY KEY,
+          window_start INTEGER NOT NULL,
+          count INTEGER NOT NULL,
+          last_request INTEGER NOT NULL
+        );
+      `);
+    }
     await db.exec("COMMIT");
   } catch (error) {
     await db.exec("ROLLBACK");
     throw error;
   }
+  await migrateNullableUserEmail(db);
   await db.exec(`
     CREATE TABLE IF NOT EXISTS user_onboarding (
       user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -130,24 +148,37 @@ async function createTables(db: Database) {
     )
   `);
   await db.exec(`
-    CREATE TABLE IF NOT EXISTS password_reset_codes (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      code_hash TEXT NOT NULL,
-      expires_at INTEGER NOT NULL,
-      attempts INTEGER NOT NULL DEFAULT 0,
-      consumed_at INTEGER,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS password_reset_user_created ON password_reset_codes(user_id, created_at);
-    CREATE TABLE IF NOT EXISTS password_reset_rate_limits (
+    CREATE TABLE IF NOT EXISTS application_metadata (
       key TEXT PRIMARY KEY,
-      window_start INTEGER NOT NULL,
-      count INTEGER NOT NULL,
-      last_request INTEGER NOT NULL
+      value TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS lan_host_setup (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      admin_user_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+      completed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
   `);
+  if (onlineMode) {
+    await db.exec(`
+      CREATE TABLE IF NOT EXISTS password_reset_codes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        code_hash TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        consumed_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS password_reset_user_created ON password_reset_codes(user_id, created_at);
+      CREATE TABLE IF NOT EXISTS password_reset_rate_limits (
+        key TEXT PRIMARY KEY,
+        window_start INTEGER NOT NULL,
+        count INTEGER NOT NULL,
+        last_request INTEGER NOT NULL
+      );
+    `);
+  }
 
   // User stats table
   await db.exec(`
@@ -296,6 +327,139 @@ async function createTables(db: Database) {
   console.log("✓ Database tables initialized");
 }
 
+async function migrateNullableUserEmail(db: Database): Promise<void> {
+  let columns = await db.all<{ name: string; notnull: number }[]>("PRAGMA table_info(users)");
+  if (!columns.some((column) => column.name === "account_type")) {
+    await db.exec("ALTER TABLE users ADD COLUMN account_type TEXT NOT NULL DEFAULT 'online' CHECK (account_type IN ('online', 'offline', 'lan'))");
+    columns = await db.all("PRAGMA table_info(users)");
+  }
+
+  const emailColumn = columns.find((column) => column.name === "email");
+  if (!emailColumn) throw new Error("SQLite users table is missing its email column.");
+  const table = await db.get<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'");
+  const supportsLanAccounts = Boolean(table?.sql && /'lan'/.test(table.sql));
+  if (!emailColumn.notnull && supportsLanAccounts) return;
+  const previousSequence = await db.get<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'users'");
+
+  await db.exec("PRAGMA foreign_keys = OFF");
+  try {
+    await db.exec("BEGIN IMMEDIATE");
+    await db.exec(`
+      CREATE TABLE users_nullable_email (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT UNIQUE NOT NULL,
+        email TEXT UNIQUE,
+        password_hash TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        avatar TEXT,
+        tier TEXT DEFAULT 'Volt',
+        role TEXT DEFAULT 'player',
+        account_type TEXT NOT NULL DEFAULT 'online' CHECK (account_type IN ('online', 'offline', 'lan')),
+        is_banned INTEGER DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        background TEXT,
+        session_version INTEGER NOT NULL DEFAULT 0,
+        email_verified INTEGER NOT NULL DEFAULT 0,
+        email_verified_at INTEGER
+      );
+      INSERT INTO users_nullable_email (
+        id, username, email, password_hash, display_name, avatar, tier, role,
+        account_type, is_banned, created_at, updated_at, background, session_version,
+        email_verified, email_verified_at
+      )
+      SELECT
+        id, username, email, password_hash, display_name, avatar, tier, role,
+        account_type, is_banned, created_at, updated_at, background, session_version,
+        email_verified, email_verified_at
+      FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_nullable_email RENAME TO users;
+    `);
+    if (previousSequence) {
+      const currentSequence = await db.get<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'users'");
+      const sequence = Math.max(previousSequence.seq, currentSequence?.seq ?? 0);
+      if (currentSequence) {
+        await db.run("UPDATE sqlite_sequence SET seq = ? WHERE name = 'users'", sequence);
+      } else {
+        await db.run("INSERT INTO sqlite_sequence (name, seq) VALUES ('users', ?)", sequence);
+      }
+    }
+    await db.exec("COMMIT");
+  } catch (error) {
+    await db.exec("ROLLBACK");
+    throw error;
+  } finally {
+    await db.exec("PRAGMA foreign_keys = ON");
+  }
+
+  const violations = await db.all("PRAGMA foreign_key_check");
+  if (violations.length) throw new Error("SQLite users migration found broken foreign-key relationships; startup was stopped.");
+}
+
+async function ensureDatabaseScope(database: Database, mode: ReturnType<typeof getApplicationMode>): Promise<void> {
+  const stored = await database.get<{ value: string }>(
+    "SELECT value FROM application_metadata WHERE key='database_scope'",
+  );
+  if (stored) {
+    if (stored.value !== mode) {
+      throw new Error(`This SQLite database belongs to ${stored.value}; refusing to open it in ${mode} mode.`);
+    }
+    return;
+  }
+
+  if (mode === "lan-host") {
+    const nonLanAccounts = await database.get<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM users WHERE account_type <> 'lan'",
+    );
+    if ((nonLanAccounts?.count ?? 0) > 0) {
+      throw new Error("LAN Host requires a dedicated SQLite database. Existing non-LAN accounts were not imported.");
+    }
+  }
+
+  await database.run("INSERT INTO application_metadata (key, value) VALUES ('database_scope', ?)", mode);
+}
+
+async function assertDatabaseScopeBeforeMigrations(
+  database: Database,
+  mode: ReturnType<typeof getApplicationMode>,
+): Promise<void> {
+  const metadataTable = await database.get(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name='application_metadata'",
+  );
+  if (metadataTable) {
+    const stored = await database.get<{ value: string }>(
+      "SELECT value FROM application_metadata WHERE key='database_scope'",
+    );
+    if (stored && stored.value !== mode) {
+      throw new Error(`This SQLite database belongs to ${stored.value}; refusing to open it in ${mode} mode.`);
+    }
+    if (stored) return;
+  }
+
+  const usersTable = await database.get(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name='users'",
+  );
+  if (!usersTable) return;
+  const columns = await database.all<{ name: string }[]>("PRAGMA table_info(users)");
+  const accountTypeColumn = columns.some((column) => column.name === "account_type");
+  if (!accountTypeColumn) {
+    if (mode === "lan-host" && (await database.get("SELECT id FROM users LIMIT 1"))) {
+      throw new Error("LAN Host requires a dedicated SQLite database.");
+    }
+    return;
+  }
+
+  const expectedType = mode === "offline-solo" ? "offline" : mode === "lan-host" ? "lan" : "online";
+  const otherAccounts = await database.get(
+    "SELECT id FROM users WHERE account_type <> ? LIMIT 1",
+    expectedType,
+  );
+  if (otherAccounts) {
+    throw new Error(`This SQLite database contains accounts outside ${mode} mode; refusing to open it.`);
+  }
+}
+
 export function getDatabase(): ApplicationDatabase {
   if (!db) {
     throw new Error("Database not initialized. Call initializeDatabase() first.");
@@ -303,11 +467,17 @@ export function getDatabase(): ApplicationDatabase {
   return db;
 }
 
+export function getDatabaseProvider(): "sqlite" | "postgres" {
+  if (!activeProvider) throw new Error("Database provider is not initialized.");
+  return activeProvider;
+}
+
 export async function closeDatabase() {
   if (db) {
     await db.close();
     db = null;
     postgresPool = null;
+    activeProvider = null;
   }
 }
 

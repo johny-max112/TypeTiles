@@ -42,6 +42,58 @@ test("invalid and insecure endpoint configurations fail before network requests"
   assert.throws(() => resolveBackendEndpoints({ ...online, pageProtocol: "http:", hostAddress: "192.168.1.20:3001" }), /match the login API/);
 });
 
+test("Offline Solo endpoints require an explicit loopback HTTP API and reject classroom hosts", () => {
+  assert.throws(() => resolveBackendEndpoints({
+    pageProtocol: "http:",
+    pageHostname: "localhost",
+    offlineSolo: true,
+  }), /requires VITE_API_URL/);
+  assert.deepEqual(resolveBackendEndpoints({
+    pageProtocol: "http:",
+    pageHostname: "localhost",
+    apiUrl: "http://localhost:3001/api",
+    offlineSolo: true,
+  }), {
+    apiUrl: "http://localhost:3001/api",
+    webSocketUrl: "ws://localhost:3001/ws",
+    backendOrigin: "http://localhost:3001",
+  });
+  for (const apiUrl of ["https://example.test/api", "http://192.168.1.2:3001/api"]) {
+    assert.throws(() => resolveBackendEndpoints({
+      pageProtocol: "http:",
+      pageHostname: "localhost",
+      apiUrl,
+      offlineSolo: true,
+    }), /requires an HTTP API on this computer/);
+  }
+  assert.throws(() => resolveBackendEndpoints({
+    pageProtocol: "http:",
+    pageHostname: "localhost",
+    apiUrl: "http://127.0.0.1:3001/api",
+    offlineSolo: true,
+  }), /same loopback hostname/);
+  assert.throws(() => resolveBackendEndpoints({
+    pageProtocol: "http:",
+    pageHostname: "localhost",
+    apiUrl: "http://localhost:3001/api",
+    hostAddress: "localhost:3001",
+    offlineSolo: true,
+  }), /Offline Solo does not support classroom host addresses/);
+});
+
+test("LAN Host endpoints use the current desktop host for REST and classroom WebSockets", () => {
+  assert.deepEqual(resolveBackendEndpoints({
+    pageProtocol: "http:",
+    pageHostname: "192.168.1.20",
+    pageHost: "192.168.1.20:4173",
+    lanHost: true,
+  }), {
+    apiUrl: "http://192.168.1.20:4173/api",
+    webSocketUrl: "ws://192.168.1.20:4173/ws",
+    backendOrigin: "http://192.168.1.20:4173",
+  });
+});
+
 test("saved rooms require a backend identity; canonical endpoint survives JSON route state and reconnect resolution", () => {
   const data = new Map<string, string>(); const storage = { getItem: (key: string) => data.get(key) ?? null };
   data.set(CLASSROOM_ROOM_KEY, "ABCD"); assert.equal(getSavedClassroomConnection(storage), null);

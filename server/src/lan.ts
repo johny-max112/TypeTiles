@@ -4,8 +4,9 @@ import { IncomingMessage } from "http";
 import type { Duplex } from "stream";
 import { classroomTickets } from "./classroomTickets.js";
 import { WebSocket, WebSocketServer } from "ws";
-import { getDatabase } from "./db.js";
+import { getDatabase, getDatabaseProvider } from "./db.js";
 import { normalizeRole, verifyToken, type AppRole } from "./auth.js";
+import { getApplicationMode } from "./appMode.js";
 import { ClassroomConfigError, validateClassroomConfig, createClassroomSequence, type ClassroomMatchConfig } from "./classroomConfig.js";
 import { sessionEvents } from "./sessionEvents.js";
 import { completeClassroomMatch, cancelClassroomMatch } from "./classroomPersistence.js";
@@ -591,12 +592,19 @@ async function persistRoomConfig(room: Room) {
 async function authenticatePlayer(token: string | undefined) {
   const payload = token ? verifyToken(token) : null;
   if (!payload) return null;
+  const mode = getApplicationMode();
+  if ((payload.authMode ?? "online") !== mode) return null;
+  const provider = getDatabaseProvider();
+  const accountTypeColumn = provider === "sqlite" ? ", account_type" : "";
 
   const user = await getDatabase().get(
-    "SELECT id, username, display_name, role, is_banned, session_version, email_verified FROM users WHERE id = ?",
+    `SELECT id, username, display_name, role, is_banned, session_version, email_verified${accountTypeColumn} FROM users WHERE id = ?`,
     [payload.userId],
   );
-  if (!user || user.is_banned || user.email_verified !== 1 || (payload.sessionVersion ?? 0) !== user.session_version) return null;
+  const expectedAccountType = mode === "offline-solo" ? "offline" : mode === "lan-host" ? "lan" : "online";
+  if (!user || user.is_banned || (mode === "online" && user.email_verified !== 1)
+    || (provider === "sqlite" && user.account_type !== expectedAccountType)
+    || (payload.sessionVersion ?? 0) !== user.session_version) return null;
 
   return {
     userId: user.id as number,

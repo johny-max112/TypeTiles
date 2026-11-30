@@ -1,10 +1,16 @@
 import type { CookieOptions, Request, Response, NextFunction } from "express";
 import type { IncomingMessage } from "http";
+import { getApplicationMode } from "./appMode.js";
 
 export const SESSION_SECONDS = 15 * 60;
-export const sessionCookieName = () => process.env.NODE_ENV === "production" ? "__Host-typetiles_session" : "typetiles_session";
+export const sessionCookieName = () => process.env.NODE_ENV === "production" && getApplicationMode() === "online" ? "__Host-typetiles_session" : "typetiles_session";
 
 export function sessionCookieOptions(): CookieOptions {
+  if (getApplicationMode() !== "online") {
+    const sameSite = process.env.AUTH_COOKIE_SAME_SITE || "lax";
+    if (sameSite !== "lax" && sameSite !== "strict") throw new Error("Local-mode cookies require SameSite=Lax or SameSite=Strict.");
+    return { httpOnly: true, secure: false, sameSite, path: "/" };
+  }
   const sameSite = process.env.AUTH_COOKIE_SAME_SITE || "lax";
   if (!["lax", "strict", "none"].includes(sameSite)) throw new Error("AUTH_COOKIE_SAME_SITE must be lax, strict or none.");
   const secure = process.env.NODE_ENV === "production";
@@ -32,6 +38,16 @@ export function clearSessionCookie(res: Response) {
 export function allowedOrigin(origin: string | undefined): boolean {
   if (!origin || origin === "null") return false;
   const configured = [process.env.CLIENT_URL, ...(process.env.CLIENT_ORIGINS || "").split(",")].filter(Boolean).map(s => s!.trim());
+  if (getApplicationMode() === "offline-solo") {
+    try {
+      const url = new URL(origin);
+      const localHost = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+      if (!localHost || url.protocol !== "http:" || url.origin !== origin) return false;
+      if (configured.includes(origin)) return true;
+      if (process.env.NODE_ENV === "production") return false;
+      return ["4173", "5173", "5174"].includes(url.port);
+    } catch { return false; }
+  }
   if (configured.includes(origin)) return true;
   if (process.env.NODE_ENV === "production") return false;
   try {

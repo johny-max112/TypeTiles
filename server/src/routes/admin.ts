@@ -3,6 +3,7 @@ import { getDatabase, databaseTransaction } from "../db.js";
 import { authMiddleware, adminMiddleware } from "../middleware.js";
 import { sessionEvents } from "../sessionEvents.js";
 import { PostgresDatabase } from "../postgresDatabase.js";
+import { getApplicationMode } from "../appMode.js";
 
 const router = Router();
 
@@ -14,7 +15,10 @@ router.delete("/users/:userId", async (req: Request, res: Response) => {
   if (!Number.isSafeInteger(userId) || userId < 1) return res.status(400).json({ error: "Invalid user ID" });
   try {
     const outcome = await databaseTransaction(async (db) => {
-      const user = await db.get("SELECT id, role FROM users WHERE id = ?", userId);
+      const user = await db.get(
+        `SELECT id, role FROM users WHERE id = ?${lanScope()}`,
+        userId,
+      );
       if (!user) return "missing";
       if (user.role === "admin" || userId === req.user!.userId) return "protected";
       // Keep shared matches and audit history, without dangling foreign keys.
@@ -44,19 +48,31 @@ router.delete("/users/:userId", async (req: Request, res: Response) => {
 
 // Ban user
 router.post("/users/:userId/ban", async (req: Request, res: Response) => {
+  const userId = Number(req.params.userId);
+  if (!Number.isSafeInteger(userId) || userId < 1) return res.status(400).json({ error: "Invalid user ID" });
   try {
-    const { userId } = req.params;
     const { reason } = req.body;
-    const db = getDatabase();
-
-    await db.run(`UPDATE users SET is_banned = 1 WHERE id = ?`, [userId]);
-
-    await db.run(
-      `INSERT INTO admin_logs (admin_id, action, target_user_id, details) VALUES (?, ?, ?, ?)`,
-      [req.user!.userId, "ban_user", userId, reason || "No reason provided"]
-    );
-
-    res.json({ message: "User banned successfully" });
+    const outcome = await databaseTransaction(async (db) => {
+      const user = await db.get(
+        `SELECT id, role FROM users WHERE id = ?${lanScope()}`,
+        userId,
+      );
+      if (!user) return "missing";
+      if (userId === req.user!.userId || user.role === "admin") return "protected";
+      await db.run("UPDATE users SET is_banned = 1 WHERE id = ?", userId);
+      await db.run(
+        "INSERT INTO admin_logs (admin_id, action, target_user_id, details) VALUES (?, ?, ?, ?)",
+        req.user!.userId,
+        "ban_user",
+        userId,
+        typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 500) : "No reason provided",
+      );
+      return "banned";
+    });
+    if (outcome === "missing") return res.status(404).json({ error: "User not found" });
+    if (outcome === "protected") return res.status(403).json({ error: "Administrators and your own account cannot be banned" });
+    sessionEvents.emit("invalidate", userId);
+    return res.json({ message: "User banned successfully" });
   } catch (error) {
     console.error("Ban user error:", error);
     res.status(500).json({ error: "Internal server error" });
@@ -66,14 +82,19 @@ router.post("/users/:userId/ban", async (req: Request, res: Response) => {
 // Unban user
 router.post("/users/:userId/unban", async (req: Request, res: Response) => {
   try {
-    const { userId } = req.params;
+    const userId = Number(req.params.userId);
+    if (!Number.isSafeInteger(userId) || userId < 1) return res.status(400).json({ error: "Invalid user ID" });
     const db = getDatabase();
 
-    await db.run(`UPDATE users SET is_banned = 0 WHERE id = ?`, [userId]);
+    const result = await db.run(`UPDATE users SET is_banned = 0 WHERE id = ?${lanScope()}`, userId);
+    if (!result.changes) return res.status(404).json({ error: "User not found" });
 
     await db.run(
-      `INSERT INTO admin_logs (admin_id, action, target_user_id, details) VALUES (?, ?, ?, ?)`,
-      [req.user!.userId, "unban_user", userId, ""]
+      "INSERT INTO admin_logs (admin_id, action, target_user_id, details) VALUES (?, ?, ?, ?)",
+      req.user!.userId,
+      "unban_user",
+      userId,
+      "",
     );
 
     res.json({ message: "User unbanned successfully" });
@@ -89,20 +110,25 @@ router.get("/users", async (req: Request, res: Response) => {
     const { limit = 50, offset = 0, search } = req.query;
     const db = getDatabase();
 
+    const conditions = getApplicationMode() === "lan-host" ? ["account_type = 'lan'"] : [];
     let query = `SELECT id, username, display_name, email, tier, role, is_banned, created_at FROM users`;
     let params: any[] = [];
 
     if (search) {
-      query += ` WHERE lower(username) LIKE lower(?) OR lower(display_name) LIKE lower(?) OR lower(email) LIKE lower(?)`;
+      conditions.push("(lower(username) LIKE lower(?) OR lower(display_name) LIKE lower(?) OR lower(email) LIKE lower(?))");
       const searchTerm = `%${search}%`;
       params = [searchTerm, searchTerm, searchTerm];
     }
 
+    if (conditions.length) query += ` WHERE ${conditions.join(" AND ")}`;
     query += ` ORDER BY created_at DESC LIMIT ? OFFSET ?`;
     params.push(limit, offset);
 
     const users = await db.all(query, params);
-    const countResult = await db.get(`SELECT COUNT(*) as count FROM users`);
+    const countResult = await db.get(
+      `SELECT COUNT(*) as count FROM users${conditions.length ? ` WHERE ${conditions.join(" AND ")}` : ""}`,
+      ...(search ? [params[0], params[1], params[2]] : []),
+    );
 
     res.json({
       users,
@@ -226,7 +252,7 @@ router.put("/users/:userId/role", async (req: Request, res: Response) => {
     }
 
     const outcome = await databaseTransaction(async (db) => {
-      const user = await db.get("SELECT id, role FROM users WHERE id = ?", [userId]);
+      const user = await db.get(`SELECT id, role FROM users WHERE id = ?${lanScope()}`, [userId]);
       if (!user) return "missing";
       if (user.role === "admin") return "admin";
       await db.run("UPDATE users SET role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [role, userId]);
@@ -282,3 +308,7 @@ router.post("/users/:userId/reset-stats", async (req: Request, res: Response) =>
 });
 
 export default router;
+
+function lanScope(): string {
+  return getApplicationMode() === "lan-host" ? " AND account_type = 'lan'" : "";
+}

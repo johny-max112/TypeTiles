@@ -7,6 +7,8 @@ import UsersPage from "./pages/Users";
 import LeaderboardPage from "./pages/Leaderboard";
 import LogsPage from "./pages/Logs";
 import LoginPage from "./pages/Login";
+import BootstrapPage from "./pages/Bootstrap";
+import LanHostConnection from "./pages/LanHostConnection";
 import { AdminTutorialButton, AdminTutorialProvider } from "./components/AdminTutorial";
 
 interface AuthUser {
@@ -15,7 +17,19 @@ interface AuthUser {
   role: string;
 }
 
-function AdminLayout({ children, onLogout }: { children: React.ReactNode; onLogout: () => void }) {
+const isLanHostMode = import.meta.env.VITE_APP_MODE === "lan-host";
+const isLanAdminClient = import.meta.env.VITE_DESKTOP_ROLE === "lan-admin-client";
+const isLanHostAdmin = import.meta.env.VITE_DESKTOP_ROLE === "lan-host-admin";
+
+function AdminLayout({
+  children,
+  onLogout,
+  onChangeHost,
+}: {
+  children: React.ReactNode;
+  onLogout: () => void;
+  onChangeHost: () => void;
+}) {
   const navigate = useNavigate();
 
   const handleLogout = async () => {
@@ -44,6 +58,11 @@ function AdminLayout({ children, onLogout }: { children: React.ReactNode; onLogo
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <AdminTutorialButton />
+            {isLanAdminClient && (
+              <button onClick={onChangeHost} className="text-sm text-gray-300 underline hover:text-white">
+                Change Host
+              </button>
+            )}
             <button
               onClick={handleLogout}
               className="flex items-center gap-2 px-4 py-2 text-gray-300 hover:text-white transition"
@@ -75,13 +94,68 @@ function NavLink({ to, icon, label, dataTour }: { to: string; icon: React.ReactN
 function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [bootstrapRequired, setBootstrapRequired] = useState(false);
+  const [hostConnectionRequired, setHostConnectionRequired] = useState(false);
+  const [savedHost, setSavedHost] = useState<{ ip: string; port: number } | null>(null);
+  const [hostConnectionError, setHostConnectionError] = useState("");
 
   useEffect(() => {
     const ended = () => setIsAuthenticated(false);
     window.addEventListener("typetiles:session-ended", ended);
-    apiClient.getCurrentUser().then(res => setIsAuthenticated(res.data.user.role === "admin"))
-      .catch(() => setIsAuthenticated(false)).finally(() => setIsLoading(false));
+    const restore = async () => {
+      if (isLanAdminClient) {
+        const config = await apiClient.getDesktopHostConfig();
+        setSavedHost(config.data.host);
+        if (!config.data.connected) {
+          setHostConnectionRequired(true);
+          return;
+        }
+      }
+      if (isLanHostAdmin) {
+        const status = await apiClient.getLanBootstrapStatus();
+        if (!status.data.complete) {
+          setBootstrapRequired(true);
+          return;
+        }
+      }
+      const current = await apiClient.getCurrentUser();
+      setIsAuthenticated(current.data.user.role === "admin");
+    };
+    restore().catch((cause: unknown) => {
+      setIsAuthenticated(false);
+      if (isLanAdminClient) {
+        setHostConnectionRequired(true);
+        setHostConnectionError(cause instanceof Error ? cause.message : "Could not connect to the selected LAN Host.");
+      }
+    }).finally(() => setIsLoading(false));
     return () => window.removeEventListener("typetiles:session-ended", ended);
+  }, []);
+
+  useEffect(() => {
+    if (!isLanAdminClient) return;
+    let active = true;
+    const checkConnection = async () => {
+      try {
+        const response = await apiClient.getDesktopHostConfig();
+        if (!active) return;
+        setSavedHost(response.data.host);
+        if (!response.data.connected) {
+          setIsAuthenticated(false);
+          setHostConnectionError("The selected Host is unavailable. Searching for Type Tiles Hosts on this network.");
+          setHostConnectionRequired(true);
+        }
+      } catch (cause) {
+        if (!active) return;
+        setIsAuthenticated(false);
+        setHostConnectionError(cause instanceof Error ? cause.message : "The selected LAN Host is unavailable.");
+        setHostConnectionRequired(true);
+      }
+    };
+    const interval = window.setInterval(() => { void checkConnection(); }, 10_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
   }, []);
 
   const handleLogin = (userData: AuthUser) => {
@@ -93,6 +167,12 @@ function App() {
     setIsAuthenticated(false);
   };
 
+  const handleChangeHost = () => {
+    setIsAuthenticated(false);
+    setHostConnectionError("");
+    setHostConnectionRequired(true);
+  };
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-screen bg-gray-900">
@@ -100,15 +180,24 @@ function App() {
       </div>
     );
   }
+  if (isLanAdminClient && hostConnectionRequired) {
+    return <LanHostConnection savedHost={savedHost} initialError={hostConnectionError} />;
+  }
 
   return (
     <BrowserRouter>
       <AdminTutorialProvider>
       <Routes>
         <Route
+          path="/setup"
+          element={isLanHostMode && isLanHostAdmin && bootstrapRequired
+            ? <BootstrapPage onComplete={() => setBootstrapRequired(false)} />
+            : <Navigate to={isAuthenticated ? "/dashboard" : "/login"} replace />}
+        />
+        <Route
           path="/login"
           element={
-            isAuthenticated ? (
+            bootstrapRequired ? <Navigate to="/setup" replace /> : isAuthenticated ? (
               <Navigate to="/dashboard" replace />
             ) : (
               <LoginPage onLogin={handleLogin} />
@@ -119,7 +208,7 @@ function App() {
           path="/dashboard"
           element={
             isAuthenticated ? (
-              <AdminLayout onLogout={handleLogout}>
+              <AdminLayout onLogout={handleLogout} onChangeHost={handleChangeHost}>
                 <DashboardPage />
               </AdminLayout>
             ) : (
@@ -131,7 +220,7 @@ function App() {
           path="/users"
           element={
             isAuthenticated ? (
-              <AdminLayout onLogout={handleLogout}>
+              <AdminLayout onLogout={handleLogout} onChangeHost={handleChangeHost}>
                 <UsersPage />
               </AdminLayout>
             ) : (
@@ -143,7 +232,7 @@ function App() {
           path="/leaderboard"
           element={
             isAuthenticated ? (
-              <AdminLayout onLogout={handleLogout}>
+              <AdminLayout onLogout={handleLogout} onChangeHost={handleChangeHost}>
                 <LeaderboardPage />
               </AdminLayout>
             ) : (
@@ -155,7 +244,7 @@ function App() {
           path="/logs"
           element={
             isAuthenticated ? (
-              <AdminLayout onLogout={handleLogout}>
+              <AdminLayout onLogout={handleLogout} onChangeHost={handleChangeHost}>
                 <LogsPage />
               </AdminLayout>
             ) : (

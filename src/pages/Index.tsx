@@ -130,7 +130,7 @@ export default function Dashboard() {
                 <div className="text-[0.7rem] uppercase tracking-[0.16em] text-[#3d3d3d]">{user?.role === "teacher" ? "Teacher" : "Player"}</div>
                 <div className="mt-1 truncate text-[1.85rem] font-semibold leading-none tracking-[-0.03em] text-black">{user?.displayName || user?.username || "Player"}</div>
                 <div className="mt-3 text-[0.68rem] uppercase tracking-[0.12em] text-[#3d3d3d]">
-                  {rank !== null ? `Rank # ${rank} Global` : "Rank unavailable"}
+                  {rank !== null ? `Rank # ${rank} ${user?.accountType === "offline" ? "Local" : "Global"}` : "Rank unavailable"}
                 </div>
               </div>
 

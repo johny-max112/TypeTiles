@@ -147,3 +147,23 @@ export const onboardingTours: Record<TutorialRole, TutorialStep[]> = {
     },
   ],
 };
+
+export function getOnboardingTour(role: TutorialRole, accountType?: "online" | "offline" | "lan"): TutorialStep[] {
+  if (accountType === "lan") {
+    return onboardingTours[role].map((step) => step.target === "leaderboard-heading"
+      ? { ...step, description: "Compare saved scores and typing stats on your LAN Host leaderboard." }
+      : step);
+  }
+  if (accountType !== "offline") return onboardingTours[role];
+  return onboardingTours[role]
+    .filter((step) => step.path !== "/app/lobby")
+    .map((step) => {
+      if (step.target === "main-navigation") {
+        return { ...step, description: "Use the navigation to move between solo play, results, and your profile. On a small screen, open the Menu first." };
+      }
+      if (step.target === "leaderboard-heading") {
+        return { ...step, description: "Compare saved scores and typing stats in this local leaderboard." };
+      }
+      return step;
+    });
+}

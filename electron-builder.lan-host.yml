@@ -1,0 +1,39 @@
+appId: com.typetiles.lan.host
+productName: Type Tiles LAN Host
+directories:
+  output: release/lan-host
+files:
+  - electron/main.cjs
+  - electron/preload.cjs
+  - electron/lanClientProxy.cjs
+  - electron/lanDiscovery.cjs
+  - electron/launchLanHost.cjs
+  - package.json
+extraMetadata:
+  main: electron/launchLanHost.cjs
+extraResources:
+  - from: build/desktop-lan/host/renderer-lan
+    to: renderer-lan
+  - from: build/desktop-lan/host/admin-host
+    to: admin-host
+  - from: build/desktop-lan/host/server
+    to: server
+  - from: build/desktop-lan/host/server/node_modules
+    to: server/node_modules
+  - from: build/desktop-lan/host/node.exe
+    to: node.exe
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build-resources/type-tiles.ico
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Type Tiles LAN Host
+  deleteAppDataOnUninstall: false
+artifactName: Type Tiles LAN Host Setup ${version}.${ext}

@@ -1,0 +1,31 @@
+appId: com.typetiles.lan.admin
+productName: Type Tiles LAN Admin
+directories:
+  output: release/lan-admin
+files:
+  - electron/main.cjs
+  - electron/preload.cjs
+  - electron/lanClientProxy.cjs
+  - electron/lanDiscovery.cjs
+  - electron/launchLanAdminClient.cjs
+  - package.json
+extraMetadata:
+  main: electron/launchLanAdminClient.cjs
+extraResources:
+  - from: build/desktop-lan/admin-client/lan-admin-client
+    to: lan-admin-client
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build-resources/type-tiles.ico
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Type Tiles LAN Admin
+  deleteAppDataOnUninstall: false
+artifactName: Type Tiles LAN Admin Setup ${version}.${ext}

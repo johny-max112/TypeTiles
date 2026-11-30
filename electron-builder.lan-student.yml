@@ -1,0 +1,31 @@
+appId: com.typetiles.lan.student
+productName: Type Tiles LAN Student
+directories:
+  output: release/lan-student
+files:
+  - electron/main.cjs
+  - electron/preload.cjs
+  - electron/lanClientProxy.cjs
+  - electron/lanDiscovery.cjs
+  - electron/launchLanStudentClient.cjs
+  - package.json
+extraMetadata:
+  main: electron/launchLanStudentClient.cjs
+extraResources:
+  - from: build/desktop-lan/student-client/lan-student-client
+    to: lan-student-client
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build-resources/type-tiles.ico
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Type Tiles LAN Student
+  deleteAppDataOnUninstall: false
+artifactName: Type Tiles LAN Student Setup ${version}.${ext}

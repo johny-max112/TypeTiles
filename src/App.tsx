@@ -23,9 +23,13 @@ import Results from "./pages/Results";
 import StudentProgress from "./pages/StudentProgress";
 import Settings, { AboutTypeTiles, AccountSettings, FeedbackPage, HelpSupport, NotificationSettings } from "./pages/Settings";
 import CustomDecks from "./pages/CustomDecks";
+import { isLanHostMode, isOfflineSoloMode } from "./lib/endpoints";
+import LanHostConnectionGate from "./components/LanHostConnectionGate";
+import LanHostDashboard from "./pages/LanHostDashboard";
 
 function GameRoute() {
   const location = useLocation();
+  const { user } = usePlayerAuth();
   const state = location.state as {
     mode?: "solo" | "multiplayer";
     roomCode?: string;
@@ -36,6 +40,10 @@ function GameRoute() {
     startAt?: number;
     background?: string;
   } | null;
+
+  if (user?.accountType === "offline" && state?.mode === "multiplayer") {
+    return <Navigate to="/app" replace />;
+  }
 
   return (
     <Game
@@ -49,6 +57,11 @@ function GameRoute() {
       backgroundId={state?.background}
     />
   );
+}
+
+function ClassroomRoute() {
+  const { user } = usePlayerAuth();
+  return user?.accountType === "offline" ? <Navigate to="/app" replace /> : <Lobby />;
 }
 
 function DashboardRoute() {
@@ -89,8 +102,14 @@ const DevGreggCropEditor = import.meta.env.DEV ? lazy(() => import("./data/dev/G
 const DevGreggExercise6Pilot = import.meta.env.DEV ? lazy(() => import("./data/dev/GreggExercise6Pilot")) : null;
 
 export default function App() {
-  return (
+  const routes = (
     <Routes>
+      <Route
+        path="/host"
+        element={isLanHostMode && import.meta.env.VITE_DESKTOP_ROLE === "lan-host"
+          ? <LanHostDashboard />
+          : <Navigate to="/" replace />}
+      />
       {import.meta.env.DEV && DevGreggCropEditor && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname) && (
         <Route path="/dev/gregg-crops" element={<Suspense fallback={<div className="p-6 text-white">Loading crop editor...</div>}><DevGreggCropEditor /></Suspense>} />
       )}
@@ -98,8 +117,8 @@ export default function App() {
       <Route path="/welcome" element={<Welcome />} />
       <Route path="/login" element={<PlayerAuth />} />
       <Route path="/register" element={<PlayerAuth />} />
-      <Route path="/forgot-password" element={<ForgotPassword />} />
-      <Route path="/verify-email" element={<VerifyEmail />} />
+      <Route path="/forgot-password" element={isOfflineSoloMode || isLanHostMode ? <Navigate to="/login" replace /> : <ForgotPassword />} />
+      <Route path="/verify-email" element={isOfflineSoloMode || isLanHostMode ? <Navigate to="/login" replace /> : <VerifyEmail />} />
 
       <Route path="/app/*" element={<ProtectedApp />}>
         {import.meta.env.DEV && DevGreggExercise6Pilot && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname) && (
@@ -107,7 +126,7 @@ export default function App() {
         )}
         <Route index element={<DashboardRoute />} />
         <Route path="play" element={<Play />} />
-        <Route path="lobby" element={<Lobby />} />
+        <Route path="lobby" element={<ClassroomRoute />} />
         <Route path="pre-match" element={<PreMatch />} />
         <Route path="game" element={<GameRoute />} />
         <Route path="results" element={<Results />} />
@@ -130,4 +149,7 @@ export default function App() {
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
+  return import.meta.env.VITE_DESKTOP_ROLE === "lan-student-client"
+    ? <LanHostConnectionGate>{routes}</LanHostConnectionGate>
+    : routes;
 }

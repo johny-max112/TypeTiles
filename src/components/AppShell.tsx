@@ -68,7 +68,10 @@ export function AppShell() {
           </div>
 
           <nav data-tour="main-navigation" className="space-y-2">
-            {navItems.filter(item => !("teacherOnly" in item) || user?.role === "teacher").map((item) => (
+            {navItems.filter(item =>
+              (!("teacherOnly" in item) || user?.role === "teacher")
+              && !(item.to === "/app/lobby" && user?.accountType === "offline")
+            ).map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}

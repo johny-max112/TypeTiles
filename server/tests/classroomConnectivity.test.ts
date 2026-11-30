@@ -6,7 +6,7 @@ import { CLASSROOM_ROOM_KEY, CLASSROOM_ENDPOINT_KEY } from "../../src/lib/endpoi
 
 // Run the actual Lobby/Game effects and handlers, with only browser transport,
 // rendering and the existing auth context replaced. No browser/Phaser dependency is added.
-async function loadComponents(apiUrl?: string) {
+async function loadComponents(apiUrl?: string, appMode?: "online" | "offline-solo") {
   const stubs: Record<string, string> = {
     react: `
       const h = () => globalThis.__endpointHarness;
@@ -39,8 +39,7 @@ async function loadComponents(apiUrl?: string) {
       resolveDir: fileURLToPath(new URL("../../", import.meta.url)), loader: "ts" },
     bundle: true, write: false, platform: "node", format: "esm", jsx: "automatic",
     define: {
-      "import.meta.env.VITE_API_URL": apiUrl === undefined ? "undefined" : JSON.stringify(apiUrl),
-      "import.meta.env.DEV": "false",
+      "import.meta.env": JSON.stringify({ VITE_API_URL: apiUrl, VITE_APP_MODE: appMode, DEV: false }),
       window: "globalThis.__endpointHarness.window", localStorage: "globalThis.__endpointHarness.storage",
       WebSocket: "globalThis.__endpointHarness.WebSocket", fetch: "globalThis.__endpointHarness.fetch",
       setTimeout: "globalThis.__endpointHarness.setTimeout", clearTimeout: "globalThis.__endpointHarness.clearTimeout",
@@ -66,7 +65,16 @@ function harness(protocol: string, hostname: string) {
     window: { location: { protocol, hostname }, setInterval: () => 1, clearInterval() {}, confirm: () => true },
     navigate: (path: string, options: any) => h.navigations.push({ path, ...options }),
     setTimeout: (callback: () => void) => { h.timers.push(callback); return h.timers.length; }, clearTimeout() {},
-    fetch: async (url: string, options: RequestInit) => { h.requests.push(url); h.requestOptions.push(options); return { ok: true, json: async () => ({ user: { id: 2, role: "student" } }) }; },
+    fetch: async (url: string, options: RequestInit) => {
+      h.requests.push(url);
+      h.requestOptions.push(options);
+      return {
+        ok: true,
+        headers: { get: (name: string) => name === "X-TypeTiles-App-Mode" ? h.backendMode : null },
+        json: async () => ({ user: { id: 2, role: "student" } }),
+      };
+    },
+    backendMode: "online",
     render(component: () => any) {
       h.cursor = 0; h.effects = []; const tree = component(); for (const effect of h.effects) effect(); return tree;
     },
@@ -110,6 +118,7 @@ for (const setup of [
     assert.equal(h.requestOptions[0].credentials, "include");
     assert.equal(h.requestOptions[0].headers["Authorization"], undefined);
     assert.equal(h.requestOptions[0].headers["X-TypeTiles-Request"], "1");
+    assert.equal(h.requestOptions[0].headers["X-TypeTiles-App-Mode"], "online");
     let tree = h.render(components.Lobby);
     assert(!text(tree).toLowerCase().includes("your player name"));
     assert(!text(tree).toLowerCase().includes("host address"));
@@ -150,6 +159,16 @@ for (const setup of [
     assert.equal(reconnect.sent[0].type, "join_room");
     assert.deepEqual(reconnect.sent[1], { type: "score_update", roomCode: "ABCD", ...performance });
   } finally { h.unmount(); delete (globalThis as any).__endpointHarness; }
+});
+
+test("Offline Solo REST uses loopback API and consistently identifies its application mode", async () => {
+  const h = harness("http:", "127.0.0.1");
+  h.backendMode = "offline-solo";
+  const components = await loadComponents("http://127.0.0.1:3001/api", "offline-solo");
+  await components.loginPlayer("local_student", "local-password");
+  assert.equal(h.requests[0], "http://127.0.0.1:3001/api/auth/login");
+  assert.equal(h.requestOptions[0].headers["X-TypeTiles-App-Mode"], "offline-solo");
+  assert.equal(h.requestOptions[0].headers["X-TypeTiles-Request"], "1");
 });
 
 test("Back to Lobby after results exits the saved classroom without restoring or relaunching it", async () => {

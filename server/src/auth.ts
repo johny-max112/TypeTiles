@@ -1,9 +1,25 @@
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 import { randomBytes } from "crypto";
+import { getApplicationMode, type ApplicationMode } from "./appMode.js";
 
 const developmentSecret = randomBytes(32).toString("hex");
 export function jwtSecret(): string {
+  const mode = getApplicationMode();
+  if (mode !== "online") {
+    const secretName = mode === "lan-host" ? "LAN_JWT_SECRET" : "OFFLINE_JWT_SECRET";
+    const secret = process.env[secretName]?.trim();
+    const otherLocalSecret = mode === "lan-host"
+      ? process.env.OFFLINE_JWT_SECRET?.trim()
+      : process.env.LAN_JWT_SECRET?.trim();
+    if (!secret || secret.length < 32 || /change.this|replace|your.*secret/i.test(secret)
+      || secret === process.env.JWT_SECRET?.trim()
+      || secret === otherLocalSecret) {
+      throw new Error(`${mode === "lan-host" ? "LAN Host" : "Offline Solo"} requires a strong ${secretName} distinct from other application secrets.`);
+    }
+    return secret;
+  }
+
   const secret = process.env.JWT_SECRET?.trim();
   const strong = Boolean(secret && secret.length >= 32 && !/change.this|replace|your.*secret/i.test(secret));
   if (process.env.NODE_ENV === "production" && !strong) {
@@ -18,6 +34,7 @@ export interface JWTPayload {
   username: string;
   role: string;
   sessionVersion?: number;
+  authMode?: ApplicationMode;
 }
 
 export type AppRole = "student" | "teacher" | "admin";
@@ -37,7 +54,11 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
 }
 
 export function generateToken(payload: JWTPayload): string {
-  return jwt.sign({ ...payload, sessionVersion: payload.sessionVersion ?? 0 }, jwtSecret(), { expiresIn: JWT_EXPIRY });
+  const authMode = payload.authMode ?? getApplicationMode();
+  const claims = { ...payload, sessionVersion: payload.sessionVersion ?? 0 };
+  if (authMode !== "online") claims.authMode = authMode;
+  else delete claims.authMode;
+  return jwt.sign(claims, jwtSecret(), { expiresIn: JWT_EXPIRY });
 }
 
 export function verifyToken(token: string): JWTPayload | null {

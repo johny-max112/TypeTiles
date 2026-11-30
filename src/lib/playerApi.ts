@@ -1,17 +1,18 @@
 import type { PracticeFormat } from "../../server/src/sentenceBank";
-import { getBackendEndpoints } from "./endpoints";
+import { getBackendEndpoints, isLanHostMode, isOfflineSoloMode } from "./endpoints";
 
 
 
 export type PlayerUser = {
   id: number;
   username: string;
-  email: string;
+  email: string | null;
   displayName: string;
   avatar?: string;
   background?: string;
   tier: string;
   role: "student" | "teacher" | "admin";
+  accountType?: "online" | "offline" | "lan";
   onboardingStatus?: OnboardingStatus | null;
 };
 
@@ -179,7 +180,7 @@ type AuthResponse = {
   user: PlayerUser;
 };
 
-export type RegistrationResponse = { message: string; verificationRequired: true };
+export type RegistrationResponse = { message: string; verificationRequired: boolean };
 
 export class ApiError extends Error {
   readonly status: number;
@@ -204,9 +205,16 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     headers: {
       "Content-Type": "application/json",
       "X-TypeTiles-Request": "1",
+      "X-TypeTiles-App-Mode": isOfflineSoloMode ? "offline-solo" : isLanHostMode ? "lan-host" : "online",
       ...options.headers,
     },
   });
+
+  const serverMode = response.headers.get("X-TypeTiles-App-Mode");
+  const expectedMode = isOfflineSoloMode ? "offline-solo" : isLanHostMode ? "lan-host" : "online";
+  if (serverMode !== expectedMode) {
+    throw new ApiError("The frontend and backend application modes do not match.", 503);
+  }
 
   const data = (await response.json().catch(() => ({}))) as T & { error?: string; code?: string };
   if (!response.ok) {
@@ -219,16 +227,21 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 export type RegistrationRole = "student" | "teacher";
 
-export function registerPlayer(input: {
+export type RegisterPlayerInput = {
   username: string;
-  email: string;
   password: string;
   displayName: string;
-  role: RegistrationRole;
-}): Promise<RegistrationResponse> {
+  email?: string;
+  role?: RegistrationRole;
+};
+
+export function registerPlayer(input: RegisterPlayerInput): Promise<RegistrationResponse> {
+  const body = isOfflineSoloMode || isLanHostMode
+    ? { username: input.username, password: input.password, displayName: input.displayName }
+    : input;
   return request<RegistrationResponse>("/auth/register", {
     method: "POST",
-    body: JSON.stringify(input),
+    body: JSON.stringify(body),
   });
 }
 

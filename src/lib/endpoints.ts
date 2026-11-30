@@ -9,6 +9,9 @@ export type EndpointOptions = {
   hostAddress?: string;
   pageProtocol: string;
   pageHostname: string;
+  pageHost?: string;
+  offlineSolo?: boolean;
+  lanHost?: boolean;
 };
 
 export class EndpointConfigurationError extends Error {
@@ -33,7 +36,16 @@ export function resolveBackendEndpoints(options: EndpointOptions): BackendEndpoi
   if (!["http:", "https:"].includes(options.pageProtocol)) {
     throw new EndpointConfigurationError("Open Type Tiles through an HTTP or HTTPS web server.");
   }
+  if (options.offlineSolo && options.hostAddress !== undefined) {
+    throw new EndpointConfigurationError("Offline Solo does not support classroom host addresses.");
+  }
   let apiValue = options.apiUrl;
+  if (options.offlineSolo && apiValue === undefined) {
+    throw new EndpointConfigurationError("Offline Solo requires VITE_API_URL to point to the local SQLite backend.");
+  }
+  if (options.lanHost && apiValue === undefined) {
+    apiValue = `${options.pageProtocol}//${options.pageHost ?? options.pageHostname}/api`;
+  }
   if (apiValue === undefined) {
     if (options.pageProtocol === "https:") {
       throw new EndpointConfigurationError("Configure VITE_API_URL with your HTTPS backend API URL, then rebuild the frontend.");
@@ -43,6 +55,11 @@ export function resolveBackendEndpoints(options: EndpointOptions): BackendEndpoi
   const api = parseEndpoint(apiValue.trim(), "VITE_API_URL");
   if (!["http:", "https:"].includes(api.protocol) || !["/", "/api", "/api/"].includes(api.pathname)) {
     throw new EndpointConfigurationError("VITE_API_URL must use http:// or https:// and the backend root or /api path.");
+  }
+  if (options.offlineSolo && (api.protocol !== "http:"
+    || !["localhost", "127.0.0.1", "[::1]"].includes(api.hostname)
+    || api.hostname !== options.pageHostname)) {
+    throw new EndpointConfigurationError("Offline Solo requires an HTTP API on this computer using the same loopback hostname as the frontend.");
   }
   if (options.pageProtocol === "https:" && api.protocol !== "https:") {
     throw new EndpointConfigurationError("An HTTPS frontend requires an HTTPS backend. Use an HTTP-served local frontend for HTTP LAN play.");
@@ -75,12 +92,18 @@ export function resolveBackendEndpoints(options: EndpointOptions): BackendEndpoi
 /** Browser adapter; the resolver above stays independent of Vite, DOM state, and storage. */
 export function getBackendEndpoints(hostAddress?: string): BackendEndpoints {
   return resolveBackendEndpoints({
-    apiUrl: import.meta.env.VITE_API_URL,
+    apiUrl: import.meta.env.VITE_API_URL || undefined,
     hostAddress,
     pageProtocol: window.location.protocol,
     pageHostname: window.location.hostname,
+    pageHost: window.location.host,
+    offlineSolo: isOfflineSoloMode,
+    lanHost: isLanHostMode,
   });
 }
+
+export const isOfflineSoloMode = typeof import.meta.env !== "undefined" && import.meta.env.VITE_APP_MODE === "offline-solo";
+export const isLanHostMode = typeof import.meta.env !== "undefined" && import.meta.env.VITE_APP_MODE === "lan-host";
 
 export const CLASSROOM_ROOM_KEY = "type_tiles_lan_room_code";
 export const CLASSROOM_ENDPOINT_KEY = "type_tiles_lan_room_endpoint";

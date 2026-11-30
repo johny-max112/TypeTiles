@@ -13,6 +13,7 @@
     "start": "node dist/index.js",
     "db:reset": "node scripts/resetDb.js",
     "email:test": "tsx scripts/testEmail.ts",
+    "lan:bootstrap": "tsx scripts/bootstrapLanAdmin.ts",
     "test:auth": "tsx --test tests/passwordReset.test.ts tests/emailVerification.test.ts",
     "test:sentences": "tsx --test tests/sentencePractice.test.ts",
     "test": "tsx --test tests/*.test.ts"

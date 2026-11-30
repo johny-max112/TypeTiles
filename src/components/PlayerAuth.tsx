@@ -5,12 +5,14 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { usePlayerAuth } from "../lib/PlayerAuthContext";
 import { HudBackground } from "./HudBackground";
 import { ApiError, type RegistrationRole } from "../lib/playerApi";
+import { isLanHostMode, isOfflineSoloMode } from "../lib/endpoints";
 
 export default function PlayerAuth() {
   const location = useLocation();
   const navigate = useNavigate();
   const { login, register } = usePlayerAuth();
   const isRegister = location.pathname === "/register";
+  const isLocalMode = isOfflineSoloMode || isLanHostMode;
   const destination = (location.state as { from?: string } | null)?.from ?? "/app";
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -39,9 +41,14 @@ export default function PlayerAuth() {
 
     try {
       if (isRegister) {
-        await register({ username, email, password, displayName, role: registrationRole });
+        const response = await register(isLocalMode
+          ? { username, password, displayName }
+          : { username, email, password, displayName, role: registrationRole });
         setPassword("");
-        navigate("/verify-email", { replace: true });
+        navigate(response.verificationRequired ? "/verify-email" : "/login", {
+          replace: true,
+          state: response.verificationRequired ? undefined : { localAccountCreated: true },
+        });
       } else {
         await login(username, password);
         navigate(destination, { replace: true });
@@ -65,14 +72,17 @@ export default function PlayerAuth() {
           <div className="mt-1 bg-gradient-to-r from-[#6a9eff] to-[#1183bb] bg-clip-text font-['Orbitron'] text-3xl font-extrabold text-transparent sm:text-4xl">TypeTiles</div>
           <h1 className="mt-6 text-2xl font-bold uppercase tracking-[0.16em]">{isRegister ? "Create Account" : "Login"}</h1>
           <p className="mt-2 text-center text-sm text-white/70">
-            {isRegister ? "Choose your account type and verify your email to get started." : "Sign in to continue to your matches."}
+            {isRegister
+              ? isOfflineSoloMode ? "Create a local student account. No email or internet connection is required." : isLanHostMode ? "Create a Student account on this LAN Host. An Administrator can promote it to Teacher." : "Choose your account type and verify your email to get started."
+              : isOfflineSoloMode ? "Sign in to continue to offline solo play." : isLanHostMode ? "Sign in to your LAN Host account." : "Sign in to continue to your matches."}
           </p>
         </div>
 
         {!isRegister && (location.state as { emailVerified?: boolean } | null)?.emailVerified === true ? <p role="status" className="text-sm text-emerald-300">Email verified. Log in to continue.</p> : null}
+        {!isRegister && (location.state as { localAccountCreated?: boolean } | null)?.localAccountCreated === true ? <p role="status" className="text-sm text-emerald-300">Local account created. Log in to continue.</p> : null}
 
         <form className="mt-6 space-y-4" onSubmit={submit}>
-          {isRegister ? (
+          {isRegister && !isLocalMode ? (
             <fieldset disabled={submitting}>
               <legend className="mb-2 text-sm text-white/80">Account type</legend>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -93,16 +103,16 @@ export default function PlayerAuth() {
           {isRegister ? (
             <label className="block text-sm text-white/80">
               Display name
-              <input required value={displayName} onChange={(event) => setDisplayName(event.target.value)} className="mt-2 h-12 w-full rounded-[10px] border border-white/10 bg-[#f4f3f8] px-3 text-slate-900 outline-none focus:border-[#6a9eff] focus:ring-2 focus:ring-[#6a9eff]/30" autoComplete="name" />
+              <input required maxLength={64} value={displayName} onChange={(event) => setDisplayName(event.target.value)} className="mt-2 h-12 w-full rounded-[10px] border border-white/10 bg-[#f4f3f8] px-3 text-slate-900 outline-none focus:border-[#6a9eff] focus:ring-2 focus:ring-[#6a9eff]/30" autoComplete="name" />
             </label>
           ) : null}
 
           <label className="block text-sm text-white/80">
             Username
-            <input required value={username} onChange={(event) => setUsername(event.target.value)} className="mt-2 h-12 w-full rounded-[10px] border border-white/10 bg-[#f4f3f8] px-3 text-slate-900 outline-none focus:border-[#6a9eff] focus:ring-2 focus:ring-[#6a9eff]/30" autoComplete="username" />
+            <input required minLength={isLocalMode ? 3 : undefined} maxLength={isLocalMode ? 24 : undefined} pattern={isLocalMode ? "[A-Za-z0-9_]{3,24}" : undefined} title={isLocalMode ? "Use 3-24 letters, numbers, or underscores." : undefined} value={username} onChange={(event) => setUsername(event.target.value)} className="mt-2 h-12 w-full rounded-[10px] border border-white/10 bg-[#f4f3f8] px-3 text-slate-900 outline-none focus:border-[#6a9eff] focus:ring-2 focus:ring-[#6a9eff]/30" autoComplete="username" />
           </label>
 
-          {isRegister ? (
+          {isRegister && !isLocalMode ? (
             <>
               <label className="block text-sm text-white/80">
                 Email
@@ -123,7 +133,7 @@ export default function PlayerAuth() {
             </div>
           </div>
 
-          {!isRegister ? <div className="text-right"><Link to="/forgot-password" className="text-sm text-[#8db0ff] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4">Forgot Password?</Link></div> : null}
+          {!isRegister && !isLocalMode ? <div className="text-right"><Link to="/forgot-password" className="text-sm text-[#8db0ff] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4">Forgot Password?</Link></div> : null}
 
           {error ? <p className="text-sm text-red-300" role="alert">{error}</p> : null}
           {!isRegister && verificationRequired ? <Link to="/verify-email" className="inline-block text-sm text-[#8db0ff] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4">Verify your email</Link> : null}
